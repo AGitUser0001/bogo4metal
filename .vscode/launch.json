@@ -1,0 +1,24 @@
+{
+  "configurations": [
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:bogo4metal}",
+      "name": "Debug bogo4metal",
+      "target": "bogo4metal",
+      "configuration": "debug",
+      "preLaunchTask": "swift: Build Debug bogo4metal"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:bogo4metal}",
+      "name": "Release bogo4metal",
+      "target": "bogo4metal",
+      "configuration": "release",
+      "preLaunchTask": "swift: Build Release bogo4metal"
+    }
+  ]
+}
