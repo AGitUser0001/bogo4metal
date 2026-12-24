@@ -2,8 +2,9 @@
 
 A Metal 4 GPU worker for the [bogosort crowd-compute project](https://bogo.swapjs.dev).
 
-It sustains about 8.7 billion shuffles per second on an M3 Pro, measured over one
-minute with realistic report windows. Every reported shuffle is recomputed on the
+It averaged 10.3 billion shuffles per second on an M3 Pro over a 10-hour live run that
+was mostly idle otherwise, and runs at about 8 to 9 billion while the Mac is in use. All
+35,968 reports from that run were accepted. Every reported shuffle is recomputed on the
 CPU before it is sent.
 
 Requires macOS 26 or later, a Mac that supports Metal 4, and Swift 6.2 or later.
@@ -59,3 +60,7 @@ the choice of depth by floor follow ideas documented by
 [bogo-turbo](https://github.com/Mafiosoweb1/bogo-turbo) (MIT).
 [fastbogo](https://github.com/Glitch752/fastbogo) served as a reference for the
 protocol and for expected results. No code from either project is included.
+
+## License
+
+BSD 3-Clause. See [LICENSE.md](LICENSE.md).
