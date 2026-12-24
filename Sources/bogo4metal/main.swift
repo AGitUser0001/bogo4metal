@@ -5,7 +5,7 @@ setvbuf(stdout, nil, _IOLBF, 0)
 
 let usage = """
 usage: bogo4metal bench [--seconds N] [--floor N] [--duty 0-1] [--chunk-bits N]
-                        [--screen-last N] [--run N] [--queue N]
+                        [--screen-last N] [--run N] [--simd-groups N]
        bogo4metal run   [--seconds N] [--env-file PATH] [--duty 0-1] [--chunk-bits N]
                         [--max-rejected N] [--server URL]
 
@@ -24,7 +24,7 @@ var arguments = Array(CommandLine.arguments.dropFirst())
 guard let command = arguments.first, ["bench", "run"].contains(command) else { fail(usage) }
 arguments.removeFirst()
 let known = command == "bench"
-    ? ["--seconds", "--floor", "--duty", "--chunk-bits", "--screen-last", "--run", "--queue"]
+    ? ["--seconds", "--floor", "--duty", "--chunk-bits", "--screen-last", "--run", "--simd-groups"]
     : ["--seconds", "--env-file", "--duty", "--chunk-bits", "--max-rejected", "--server"]
 var flags: [String: String] = [:]
 while !arguments.isEmpty {
@@ -51,8 +51,11 @@ let chunkSize = integer("--chunk-bits", 16...27).map { UInt64(1) << $0 } ?? Meta
 func bench() throws {
     var tuning = KernelTuning()
     if let value = integer("--screen-last", 1...23) { tuning.screenLast = value }
-    if let value = integer("--run", 16...65536) { tuning.run = value }
-    if let value = integer("--queue", 1...1024) { tuning.queue = value }
+    if let value = integer("--run", 16...65536) {
+        guard value % 2 == 0 else { fail("--run must be even") }
+        tuning.run = value
+    }
+    if let value = integer("--simd-groups", 1...32) { tuning.simdGroups = value }
     let scanner = try MetalScanner(tuning: tuning)
     let limit = seconds ?? 10
     let seed = UInt64(99)

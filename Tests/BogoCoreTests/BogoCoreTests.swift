@@ -38,6 +38,23 @@ private func hunt(_ scanner: MetalScanner, seed: UInt64, count: UInt64, chunk: U
         }
     }
 
+    /// Large enough for several threadgroups and full survivor batches, with
+    /// sizes that leave the last group partly outside the range.
+    @Test func matchesReferenceAcrossThreadgroups() throws {
+        let scanner = try MetalScanner()
+        var random = SystemRandomNumberGenerator()
+        for _ in 0..<4 {
+            let seed = random.next()
+            let base = random.next() >> 16
+            let count = UInt64.random(in: 20_000...150_000)
+            let expected = Reference.scan(seed: seed, range: base..<(base + count))
+            for floor in 0...expected.score {
+                let found = try scanner.wait(scanner.submit(seed: seed, base: base, count: count, floor: floor))
+                #expect(found == (floor < expected.score ? expected : nil), "seed \(seed) base \(base) count \(count) floor \(floor)")
+            }
+        }
+    }
+
     /// The screen depth depends on the floor, so this covers every pipeline.
     @Test func everyFloorFindsTheSameWinner() throws {
         let scanner = try MetalScanner()

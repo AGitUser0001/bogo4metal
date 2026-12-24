@@ -7,14 +7,22 @@
 /// 1. Screen: draw positions 24...SCREEN_LAST without rejection sampling and
 ///    bound the final score. `hit` holds every position drawn, `foreign` those
 ///    drawn by a different position. A position is fixed when it is hit but not
-///    foreign, and can still become fixed while it is unhit.
-/// 2. Exact: indices that could beat the current best are queued per thread and
-///    recomputed from scratch with rejection sampling. Only this stage reports.
+///    foreign, and can still become fixed while it is unhit. Two indices are
+///    screened side by side, which keeps the arithmetic units busier.
+/// 2. Exact: indices that could beat the current best are recomputed from
+///    scratch with rejection sampling. Only this stage reports.
 ///
-/// Queueing keeps the rare survivors of 32 lanes from stalling the whole SIMD
-/// group one at a time. Any draw below 25 might need rejection, so the screen
-/// also queues indices whose smallest draw is that low; results stay exact.
+/// The 32 lanes of a SIMD group share one pool of survivors and evaluate them
+/// 32 at a time, so no lane waits for another to finish a longer queue. This
+/// needs full SIMD groups: the dispatch is rounded up to whole threadgroups and
+/// indices past the end are dropped before the exact stage.
+///
+/// Any draw below 25 might need rejection, so the screen also keeps indices
+/// whose smallest draw is that low; results stay exact.
 enum Kernel {
+    /// Fewer than 32 survivors are left over when two more per lane are added.
+    static let poolSize = 96
+
     static let source = """
     #include <metal_stdlib>
     using namespace metal;
@@ -51,13 +59,20 @@ enum Kernel {
       return bits[M][v - mulhi(v, reciprocal) * M];
     }
 
-    template <uint I> static inline void screen(thread uint4 &s, thread uint &hit, thread uint &foreign, thread uint &low) {
-      uint v = next(s);
-      uint bit = drawBit<I + 1>(v);
+    template <uint I> static inline void screen(thread uint4 &s, thread uint4 &t, thread uint2 &hit, thread uint2 &foreign, thread uint2 &low) {
+      uint2 v = uint2(next(s), next(t));
+      uint2 bit = uint2(drawBit<I + 1>(v.x), drawBit<I + 1>(v.y));
       low = min(low, v);
       hit |= bit;
       foreign |= bit & ~(1u << I);
-      if constexpr (I > SCREEN_LAST) screen<I - 1>(s, hit, foreign, low);
+      if constexpr (I > SCREEN_LAST) screen<I - 1>(s, t, hit, foreign, low);
+    }
+
+    // Appends the index of every lane that is `alive` to the pool.
+    static inline void keep(bool alive, uint index, uint lane, threadgroup uint *pool, thread uint &pooled) {
+      uint lanes = uint(ulong(simd_ballot(alive)));
+      if (alive) pool[pooled + popcount(lanes & ((1u << lane) - 1))] = index;
+      pooled += popcount(lanes);
     }
 
     // One exact step; gives up as soon as the score cannot exceed `best`.
@@ -77,35 +92,47 @@ enum Kernel {
 
     kernel void scan(constant Params &p [[buffer(0)]],
                      device atomic_uint *out [[buffer(1)]],
-                     uint id [[thread_position_in_grid]]) {
-      uint start = id * RUN, end = min(start + RUN, p.count);
+                     threadgroup uint *pools [[threadgroup(0)]],
+                     uint id [[thread_position_in_grid]],
+                     uint group [[simdgroup_index_in_threadgroup]],
+                     uint lane [[thread_index_in_simdgroup]]) {
+      threadgroup uint *pool = pools + group * POOL;
+      uint start = id * RUN;
       // Another thread's best may tie with a lower index here, so only scores
       // below it can be skipped.
       uint shared = atomic_load_explicit(out, memory_order_relaxed) >> 27;
       uint best = max(p.floor, max(shared, 1u) - 1);
-      uint found = 0, queued = 0;
-      ushort queue[QUEUE];
+      uint found = 0, pooled = 0;
       ulong z = p.seed + (p.base + start) * G + G;
-      ulong b = mix(z);
+      ulong c = mix(z);
 
-      for (uint k = start; k < end; k++) {
-        ulong a = b; z += G; b = mix(z);
-        uint4 s = state(a, b);
-        uint hit = 0, foreign = 0, low = ~0u;
-        screen<24>(s, hit, foreign, low);
-        uint bound = popcount((hit & ~foreign) | (~hit & ((1u << SCREEN_LAST) - 1)));
-        if (bound > best || low < 25) queue[queued++] = ushort(k - start);
+      for (uint k = 0; k < RUN; k += 2) {
+        ulong a = c;
+        z += G; ulong b = mix(z);
+        z += G; c = mix(z);
+        uint4 s = state(a, b), t = state(b, c);
+        uint2 hit = 0, foreign = 0, low = ~0u;
+        screen<24>(s, t, hit, foreign, low);
+        uint2 bound = popcount((hit & ~foreign) | (~hit & ((1u << SCREEN_LAST) - 1)));
+        bool2 alive = bound > best || low < 25;
+        keep(alive.x, start + k, lane, pool, pooled);
+        keep(alive.y, start + k + 1, lane, pool, pooled);
 
-        if (queued == QUEUE || (k + 1 == end && queued > 0)) {
-          for (uint q = 0; q < queued; q++) {
-            uint index = start + queue[q];
+        bool last = k + 2 == RUN;
+        while (pooled >= 32 || (last && pooled > 0)) {
+          uint take = min(pooled, 32u);
+          pooled -= take;
+          simdgroup_barrier(mem_flags::mem_threadgroup);
+          uint index = pool[pooled + lane];
+          simdgroup_barrier(mem_flags::mem_threadgroup);
+          if (lane < take && index < p.count) {
             ulong y = p.seed + (p.base + index) * G + G;
-            uint4 t = state(mix(y), mix(y + G));
-            if (all(t == 0)) t.x = 1;
-            uint score = exact<24>(t, 0, 0, best);
-            if (score > best) { best = score; found = (score << 27) | (0x7ffffffu - index); }
+            uint4 e = state(mix(y), mix(y + G));
+            if (all(e == 0)) e.x = 1;
+            uint score = exact<24>(e, 0, 0, best);
+            // Lanes do not see indices in order, so later ties still count.
+            if (score > best) { best = score - 1; found = max(found, (score << 27) | (0x7ffffffu - index)); }
           }
-          queued = 0;
         }
       }
       if (found) atomic_fetch_max_explicit(out, found, memory_order_relaxed);

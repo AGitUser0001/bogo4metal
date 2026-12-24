@@ -10,14 +10,16 @@ public struct KernelTuning: Sendable {
     /// Last position drawn before the bound check. By default it follows the
     /// floor: a higher floor rejects more, so fewer draws are enough.
     public var screenLast: Int?
-    /// Consecutive indices per GPU thread.
+    /// Consecutive indices per GPU thread. Must be even.
     public var run: Int
-    /// Survivors a thread holds before evaluating them.
-    public var queue: Int
-    public init(screenLast: Int? = nil, run: Int = 256, queue: Int = 64) {
+    /// Threads per threadgroup, in SIMD groups of 32. Measured on an M3 Pro:
+    /// small groups are about 5% faster than the largest allowed size.
+    public var simdGroups: Int
+    public init(screenLast: Int? = nil, run: Int = 256, simdGroups: Int = 2) {
+        precondition(run > 0 && run % 2 == 0 && simdGroups > 0)
         self.screenLast = screenLast
         self.run = run
-        self.queue = queue
+        self.simdGroups = simdGroups
     }
 }
 
@@ -102,7 +104,7 @@ public final class MetalScanner {
             options.preprocessorMacros = [
                 "SCREEN_LAST": NSNumber(value: depth),
                 "RUN": NSNumber(value: tuning.run),
-                "QUEUE": NSNumber(value: tuning.queue),
+                "POOL": NSNumber(value: Kernel.poolSize),
             ]
             let library = MTL4LibraryDescriptor()
             library.source = Kernel.source
@@ -112,7 +114,10 @@ public final class MetalScanner {
             function.name = "scan"
             let descriptor = MTL4ComputePipelineDescriptor()
             descriptor.computeFunctionDescriptor = function
-            pipelines[depth] = try compiler.makeComputePipelineState(descriptor: descriptor)
+            let pipeline = try compiler.makeComputePipelineState(descriptor: descriptor)
+            guard pipeline.threadExecutionWidth == 32, tuning.simdGroups * 32 <= pipeline.maxTotalThreadsPerThreadgroup
+            else { throw ScannerError("the kernel needs SIMD groups of 32 and at most \(pipeline.maxTotalThreadsPerThreadgroup) threads per group") }
+            pipelines[depth] = pipeline
         }
         self.pipelines = pipelines
 
@@ -146,10 +151,13 @@ public final class MetalScanner {
         let encoder = slot.commands.makeComputeCommandEncoder()!
         encoder.setComputePipelineState(pipeline)
         encoder.setArgumentTable(slot.table)
-        let run = UInt64(tuning.run)
-        encoder.dispatchThreads(
-            threadsPerGrid: MTLSize(width: Int((count + run - 1) / run), height: 1, depth: 1),
-            threadsPerThreadgroup: MTLSize(width: pipeline.maxTotalThreadsPerThreadgroup, height: 1, depth: 1))
+        encoder.setThreadgroupMemoryLength(tuning.simdGroups * Kernel.poolSize * 4, index: 0)
+        // Whole groups only: a partly filled SIMD group would strand survivors.
+        let width = tuning.simdGroups * 32
+        let perGroup = UInt64(width * tuning.run)
+        encoder.dispatchThreadgroups(
+            threadgroupsPerGrid: MTLSize(width: Int((count + perGroup - 1) / perGroup), height: 1, depth: 1),
+            threadsPerThreadgroup: MTLSize(width: width, height: 1, depth: 1))
         encoder.endEncoding()
         slot.commands.endCommandBuffer()
 
