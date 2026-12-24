@@ -81,6 +81,8 @@ public final class Worker {
     private let lock = NSCondition()
     private var state = State()
     private var scanned: UInt64 = 0
+    /// Time and total at the previous status line. Only used on the timer queue.
+    private var lastStatus = (time: 0.0, scanned: UInt64(0))
 
     public init(scanner: MetalScanner, credentials: Credentials, options: WorkerOptions) {
         self.scanner = scanner
@@ -114,7 +116,13 @@ public final class Worker {
 
         let start = monotonicSeconds()
         let timers = DispatchQueue(label: "bogo4metal.timers")
-        let status = every(10, on: timers) { [self] in printStatus(since: start) }
+        lastStatus = (start, 0)
+        let status = every(10, on: timers) { [self] in
+            let (now, total) = (monotonicSeconds(), locked { _ in scanned })
+            let recent = Double(total - lastStatus.scanned) / (now - lastStatus.time)
+            lastStatus = (now, total)
+            printStatus(since: start, recentRate: recent)
+        }
         let ping = every(20, on: timers) { [self] in locked { $0.socket }?.sendPing { _ in } }
         let poll = every(30, on: timers) { [self] in
             // A failed request is ignored; only a changed version is a reason to stop.
@@ -349,13 +357,15 @@ public final class Worker {
         return timer
     }
 
-    private func printStatus(since start: Double) {
+    /// The average hides changes on long runs, so the rate since the previous line comes first.
+    private func printStatus(since start: Double, recentRate: Double? = nil) {
         let (state, scanned) = locked { ($0, self.scanned) }
         let elapsed = monotonicSeconds() - start
         let bests = state.bestCounts.sorted { $0.key < $1.key }.map { "\($0.key)x\($0.value)" }.joined(separator: " ")
         print(String(
-            format: "%.0fs  %@/s  reports %d  accepted %d  rejected %d  credited %@ of %@  bests %@",
-            elapsed, Self.short(Double(scanned) / elapsed), state.reports, state.accepted, state.rejected,
+            format: "%.0fs  %@avg %@/s  reports %d  accepted %d  rejected %d  credited %@ of %@  bests %@",
+            elapsed, recentRate.map { "now \(Self.short($0))/s  " } ?? "",
+            Self.short(Double(scanned) / elapsed), state.reports, state.accepted, state.rejected,
             Self.short(Double(state.creditedShuffles)), Self.short(Double(state.reportedShuffles)),
             bests.isEmpty ? "-" : bests))
     }
