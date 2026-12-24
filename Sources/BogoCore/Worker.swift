@@ -172,7 +172,7 @@ public final class Worker {
             lock.unlock()
 
             if let stop {
-                print("stopping: \(stop)")
+                log("stopping: \(stop)")
                 return nil
             }
             if let dropped {
@@ -182,7 +182,7 @@ public final class Worker {
                 }
                 guard attempt <= Self.maxReconnects else { throw ScannerError("gave up reconnecting: \(dropped)") }
                 let delay = min(30, 1.5 * pow(2, Double(attempt - 1)))
-                print("disconnected (\(dropped)), reconnecting in \(delay)s")
+                log("disconnected (\(dropped)), reconnecting in \(delay)s")
                 let until = monotonicSeconds() + delay
                 while monotonicSeconds() < until, locked({ $0.stopReason == nil }) { Thread.sleep(forTimeInterval: 0.1) }
                 if locked({ $0.stopReason == nil }) { connect() }
@@ -283,7 +283,7 @@ public final class Worker {
                     handle(try ServerMessage.decode(data), from: socket)
                 } catch {
                     // The payload is not printed: a welcome can contain the account code.
-                    print("ignoring an unreadable server message (\(data.count) bytes)")
+                    log("ignoring an unreadable server message (\(data.count) bytes)")
                 }
                 receive(on: socket)
             }
@@ -296,17 +296,17 @@ public final class Worker {
             switch message {
             case .welcome(let lifetime):
                 state.welcomed = true
-                print("signed in, lifetime \(Self.short(Double(lifetime)))")
+                log("signed in, lifetime \(Self.short(Double(lifetime)))")
             case .job(let seed, let count):
                 state.leases += 1
                 state.failedConnections = 0
                 state.lease = Lease(id: state.leases, seed: seed, count: count, assignedAt: monotonicSeconds())
-                print("lease \(state.leases): \(Self.short(Double(count))) shuffles")
+                log("lease \(state.leases): \(Self.short(Double(count))) shuffles")
             case .credited(let credit):
                 state.accepted += 1
                 state.creditedShuffles += credit
             case .rejected(let reason):
-                print("REJECTED: \(reason)")
+                log("REJECTED: \(reason)")
                 if !state.welcomed {
                     state.stopReason = "sign-in was rejected"
                 } else {
@@ -362,7 +362,7 @@ public final class Worker {
         let (state, scanned) = locked { ($0, self.scanned) }
         let elapsed = monotonicSeconds() - start
         let bests = state.bestCounts.sorted { $0.key < $1.key }.map { "\($0.key)x\($0.value)" }.joined(separator: " ")
-        print(String(
+        log(String(
             format: "%.0fs  %@avg %@/s  reports %d  accepted %d  rejected %d  credited %@ of %@  bests %@",
             elapsed, recentRate.map { "now \(Self.short($0))/s  " } ?? "",
             Self.short(Double(scanned) / elapsed), state.reports, state.accepted, state.rejected,
@@ -377,3 +377,12 @@ public final class Worker {
         return String(format: "%.0f", value)
     }
 }
+
+/// Prints a line that starts with the local date and time.
+private func log(_ line: String) {
+    print("\(Date.now.formatted(logTime))  \(line)")
+}
+
+private let logTime = Date.VerbatimFormatStyle(
+    format: "\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)",
+    timeZone: .autoupdatingCurrent, calendar: Calendar(identifier: .gregorian))
