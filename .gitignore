@@ -1,0 +1,148 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+.fseventsd
+
+# Windows
+Thumbs.db
+ehthumbs.db
+[Dd]esktop.ini
+$RECYCLE.BIN/
+
+# Linux
+*~
+.directory
+.Trash-*
+.nfs*
+
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Editors and IDEs
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.code-workspace
+.idea/
+*.iml
+*.swp
+*.swo
+*.sublime-workspace
+.vs/
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# Logs, temporary files and caches
+*.log
+logs/
+*.tmp
+*.temp
+*.bak
+*.pid
+tmp/
+.cache/
+
+# Build output
+build/
+dist/
+out/
+target/
+
+# Node.js
+node_modules/
+.npm/
+.eslintcache
+*.tsbuildinfo
+.next/
+.nuxt/
+.svelte-kit/
+.turbo/
+.parcel-cache/
+.vite/
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/sdks
+!.yarn/versions
+.pnp.*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.ipynb_checkpoints/
+
+# Test coverage
+coverage/
+htmlcov/
+.coverage
+.coverage.*
+*.lcov
+.nyc_output/
+
+# C, C++, Objective-C and Metal
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.exe
+*.out
+*.dSYM/
+*.air
+*.metallib
+*.metalar
+*.gputrace
+CMakeFiles/
+CMakeCache.txt
+CMakeUserPresets.json
+cmake-build-*/
+
+# Xcode and Swift
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcresult
+*.ipa
+.build/
+.swiftpm/
+
+# Java, Kotlin and Gradle
+*.class
+.gradle/
+hs_err_pid*
+
+# Go
+*.test
+go.work
+go.work.sum
+
+# .NET
+[Oo]bj/
+*.user
+*.suo
