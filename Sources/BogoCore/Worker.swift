@@ -31,8 +31,10 @@ public struct WorkerOptions: Sendable {
     public var seconds: Double?
     public var duty = 1.0
     public var chunkSize = MetalScanner.defaultCount
-    /// Stop once more reports than this have been rejected.
-    public var maxRejected = 3
+    /// Stop once more reports than this have been rejected within one lease.
+    /// A network or server hiccup can cost a report now and then; the next one
+    /// covers the same shuffles, so only repeated rejections mean trouble.
+    public var maxRejected = 10
     /// Host of the server, with an http(s) scheme.
     public var server = URL(string: "https://bogo.swapjs.dev")!
     public init() {}
@@ -68,6 +70,7 @@ public final class Worker {
         var reports = 0
         var accepted = 0
         var rejected = 0
+        var rejectedInLease = 0
         var reportedShuffles: UInt64 = 0
         var creditedShuffles: UInt64 = 0
         var bestCounts: [Int: Int] = [:]
@@ -300,6 +303,7 @@ public final class Worker {
             case .job(let seed, let count):
                 state.leases += 1
                 state.failedConnections = 0
+                state.rejectedInLease = 0
                 state.lease = Lease(id: state.leases, seed: seed, count: count, assignedAt: monotonicSeconds())
                 log("lease \(state.leases): \(Self.short(Double(count))) shuffles")
             case .credited(let credit):
@@ -311,7 +315,10 @@ public final class Worker {
                     state.stopReason = "sign-in was rejected"
                 } else {
                     state.rejected += 1
-                    if state.rejected > options.maxRejected { state.stopReason = "too many rejected reports" }
+                    state.rejectedInLease += 1
+                    if state.rejectedInLease > options.maxRejected {
+                        state.stopReason = "too many rejected reports in one lease"
+                    }
                 }
             case .fatal(let reason):
                 state.stopReason = reason

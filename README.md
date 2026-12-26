@@ -22,7 +22,7 @@ swift build -c release
 
 - `--duty 0.5` uses the GPU about half of the time.
 - `--seconds N` stops after N seconds.
-- `--max-rejected N` stops once more than N reports are rejected (default 3).
+- `--max-rejected N` stops once more than N reports are rejected in one lease (default 10).
 
 Run one worker per machine.
 

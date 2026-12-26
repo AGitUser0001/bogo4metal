@@ -48,6 +48,7 @@ public struct LeaseTracker {
     private var reported: UInt64 = 0
     private var planning = 0
     private var plannedInWindow = 0
+    private var windowCount: UInt64 = 0
     private var windowStart: Double
     private var completing = 0
     private var best: Candidate?
@@ -68,14 +69,20 @@ public struct LeaseTracker {
         // because two scans are in flight and the floor lags by that much.
         let ramp = Self.firstChunk << UInt64(2 * min(plannedInWindow / 2, 8))
         let size = min(chunkSize, ramp, count - next)
-        let closes = now - windowStart >= interval || next + size == count
-        let floor = planning == completing ? best?.score ?? 0 : 0
-        let chunk = Chunk(base: next, count: size, floor: floor, window: planning, closesWindow: closes)
         next += size
+        windowCount += size
+        // The server rejects a report sent within 5 ms of the previous one, and
+        // never replaces a lease whose last report was rejected. So when less
+        // work is left than this window already holds, the window takes it all.
+        let left = count - next
+        let closes = left == 0 || (now - windowStart >= interval && left >= windowCount)
+        let floor = planning == completing ? best?.score ?? 0 : 0
+        let chunk = Chunk(base: next - size, count: size, floor: floor, window: planning, closesWindow: closes)
         plannedInWindow += 1
         if closes {
             planning += 1
             plannedInWindow = 0
+            windowCount = 0
             windowStart = now
         }
         return chunk

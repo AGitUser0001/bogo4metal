@@ -114,6 +114,23 @@ private func hunt(_ scanner: MetalScanner, seed: UInt64, count: UInt64, chunk: U
         #expect(reports == [Report(previousDone: 0, totalDone: 250, best: Candidate(score: 0, index: 0))])
     }
 
+    @Test(arguments: [200, 201, 299, 300, 350, 399, 400, 401, 550] as [UInt64])
+    func aLeaseNeverEndsOnATinyReport(count: UInt64) {
+        var tracker = LeaseTracker(seed: 1, count: count, chunkSize: 100, interval: 1, now: 0)
+        var time = 0.0
+        var reports: [Report] = []
+        // From the second chunk on, every chunk is due for a report.
+        while let chunk = tracker.plan(now: time) {
+            time += 1
+            if let report = tracker.complete(chunk, found: nil) { reports.append(report) }
+        }
+        #expect(reports.last?.totalDone == count)
+        #expect(reports.allSatisfy { $0.totalDone - $0.previousDone >= 100 })
+        for (earlier, later) in zip(reports, reports.dropFirst()) {
+            #expect(later.previousDone == earlier.totalDone)
+        }
+    }
+
     @Test func refusesABestFromAnEarlierWindow() throws {
         let best = Reference.scan(seed: 7, range: 0..<1000)
         let good = Report(previousDone: 0, totalDone: 1000, best: best)
